@@ -96,8 +96,8 @@ async function pollBoost() {
     qs("#chkGuardian").checked = !!st.guardian_enabled;
     qs("#boostDgpuRole").textContent = st.dgpu_role;
     qs("#boostIgpuRole").textContent = st.igpu_role;
-    qs("#boostOffloaded").textContent = st.total_offloaded;
     qs("#boostLastScan").textContent = st.last_scan ? `Last scan: ${st.last_scan}` : "Last scan: --";
+    pollDaemon();
 
     const tbody = qs("#boostLogBody");
     if (!st.log || !st.log.length) {
@@ -171,6 +171,34 @@ async function loadHardware() {
   }
 }
 
+async function pollDaemon() {
+  try {
+    const res = await fetch("/api/daemon/state");
+    const d = await res.json();
+    const el = qs("#daemonStatusText");
+    if (!el) return;
+    if (d.daemon_running) {
+      el.textContent = d.active_game ? `Active: ${d.active_game}` : `Running (PID ${d.pid || "?"})`;
+      el.style.color = "#22c55e";
+    } else {
+      el.textContent = "Stopped";
+      el.style.color = "";
+    }
+  } catch (e) {}
+}
+
+qs("#btnDaemonStart").addEventListener("click", async () => {
+  await fetch("/api/daemon/start", { method: "POST" });
+  qs("#boostStatusMsg").textContent = "Auto-Game Daemon started silently.";
+  setTimeout(pollDaemon, 800);
+});
+
+qs("#btnDaemonStop").addEventListener("click", async () => {
+  await fetch("/api/daemon/stop", { method: "POST" });
+  qs("#boostStatusMsg").textContent = "Auto-Game Daemon stopped.";
+  setTimeout(pollDaemon, 800);
+});
+
 // Live Telemetry
 function renderChart(history) {
   const w = 900, h = 200;
@@ -221,9 +249,13 @@ async function pollTelemetry() {
     qs("#dgpuUtil").textContent = `${Math.round(d.util_pct)}%`;
     qs("#dgpuBar").style.width = `${Math.min(100, d.util_pct)}%`;
     qs("#dgpuVram").textContent = `${Math.round(d.vram_used_mb)} / ${Math.round(d.vram_total_mb)} MiB`;
-    qs("#dgpuTemp").textContent = `${d.temp_c} °C`;
+    const tStatus = d.thermal_status || "";
+    const tColor = tStatus === "Hot" ? "#f87171" : tStatus === "Warm" ? "#fbbf24" : "#22c55e";
+    qs("#dgpuTemp").innerHTML = `${d.temp_c} °C <span style="font-size:0.72rem;color:${tColor}">${esc(tStatus)}</span>`;
     qs("#dgpuPower").textContent = `${d.power_w} W`;
-    qs("#dgpuMemUtil").textContent = `${Math.round(d.mem_util_pct)}%`;
+    if (s.system && qs("#sysRam")) {
+      qs("#sysRam").textContent = `${s.system.ram_used_gb} / ${s.system.ram_total_gb} GB (${Math.round(s.system.ram_pct)}%)`;
+    }
     renderEngineChips(qs("#dgpuEngines"), d.engines);
 
     qs("#igpuUtil").textContent = `${Math.round(g.util_pct)}%`;

@@ -9,6 +9,7 @@ integrated GPU (Intel UHD Graphics) on Windows 11 for:
 """
 
 import collections
+import ctypes
 import datetime
 import json
 import os
@@ -26,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from flask import Flask, jsonify, request, send_from_directory
 
+APP_VERSION = "3.0.0"
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 DATA_DIR = BASE_DIR / "data"
@@ -36,6 +38,8 @@ FG_STATUS_FILE = DATA_DIR / "framegen_status.json"
 FG_STOP_FLAG = DATA_DIR / "framegen_stop.flag"
 FG_WORKER_SCRIPT = BASE_DIR / "framegen_worker.py"
 FG_HOST_EXE = BASE_DIR / "bin" / "framegen_host.exe"
+DAEMON_SCRIPT = BASE_DIR / "auto_game_daemon.py"
+DAEMON_STATUS_FILE = DATA_DIR / "auto_daemon_status.json"
 
 REG_PATH = r"Software\Microsoft\DirectX\UserGpuPreferences"
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv"}
@@ -139,6 +143,45 @@ def run_cmd(cmd: List[str], timeout: int = 12) -> Tuple[int, str, str]:
         return -1, "", "Command timed out"
     except Exception as exc:
         return -1, "", str(exc)
+
+
+def get_ram_usage() -> Dict[str, float]:
+    """Zero-overhead Windows RAM query via GlobalMemoryStatusEx."""
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+    try:
+        stat = MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
+        total_gb = stat.ullTotalPhys / (1024 ** 3)
+        used_gb = (stat.ullTotalPhys - stat.ullAvailPhys) / (1024 ** 3)
+        return {
+            "used_gb": round(used_gb, 1),
+            "total_gb": round(total_gb, 1),
+            "pct": float(stat.dwMemoryLoad),
+        }
+    except Exception:
+        return {"used_gb": 0.0, "total_gb": 0.0, "pct": 0.0}
+
+
+def get_thermal_status(temp_c: float) -> str:
+    if temp_c <= 0:
+        return "N/A"
+    if temp_c >= 83:
+        return "Hot"
+    if temp_c >= 70:
+        return "Warm"
+    return "Cool"
 
 
 def run_ps(script: str, timeout: int = 12) -> Tuple[int, str, str]:
@@ -499,6 +542,8 @@ if ($pids.Count -gt 0) {
         )[:14]
 
         now = time.time()
+        ram = get_ram_usage()
+        temp_c = round(nv["temp_c"], 1)
         snapshot = {
             "timestamp": now,
             "time_str": datetime.datetime.now().strftime("%H:%M:%S"),
@@ -508,9 +553,15 @@ if ($pids.Count -gt 0) {
                 "mem_util_pct": round(nv["mem_util_pct"], 1),
                 "vram_used_mb": round(nv["vram_used_mb"], 0),
                 "vram_total_mb": round(nv["vram_total_mb"], 0),
-                "temp_c": round(nv["temp_c"], 1),
+                "temp_c": temp_c,
+                "thermal_status": get_thermal_status(temp_c),
                 "power_w": round(nv["power_w"], 1),
                 "engines": dgpu_engines,
+            },
+            "system": {
+                "ram_used_gb": ram["used_gb"],
+                "ram_total_gb": ram["total_gb"],
+                "ram_pct": ram["pct"],
             },
             "igpu": {
                 "name": HW.igpu_name,
@@ -1507,6 +1558,58 @@ def api_framegen_stop():
             except Exception:
                 pass
         FG_PROC = None
+    return jsonify({"ok": True})
+
+
+@app.route("/api/version")
+def api_version():
+    return jsonify({"version": APP_VERSION, "name": "Dual-GPU Productivity Studio"})
+
+
+@app.route("/api/daemon/state")
+def api_daemon_state():
+    data: Dict[str, Any] = {
+        "daemon_running": False,
+        "pid": None,
+        "active_game": None,
+        "framegen_running": False,
+    }
+    if DAEMON_STATUS_FILE.exists():
+        try:
+            saved = json.loads(DAEMON_STATUS_FILE.read_text(encoding="utf-8"))
+            age = time.time() - float(saved.get("updated_at", 0))
+            data.update(saved)
+            data["daemon_running"] = age < 15.0
+        except Exception:
+            pass
+    return jsonify(data)
+
+
+@app.route("/api/daemon/start", methods=["POST"])
+def api_daemon_start():
+    if not DAEMON_SCRIPT.exists():
+        return jsonify({"ok": False, "message": "auto_game_daemon.py not found"}), 500
+    py_exe = shutil.which("pythonw") or sys.executable
+    try:
+        proc = subprocess.Popen([py_exe, str(DAEMON_SCRIPT)], cwd=str(BASE_DIR), creationflags=NO_WINDOW)
+        return jsonify({"ok": True, "pid": proc.pid})
+    except Exception as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 500
+
+
+@app.route("/api/daemon/stop", methods=["POST"])
+def api_daemon_stop():
+    ps = (
+        "Get-CimInstance Win32_Process | "
+        "Where-Object { $_.Name -like 'python*' -and $_.CommandLine -like '*auto_game_daemon.py*' } | "
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+    )
+    run_ps(ps, timeout=8)
+    try:
+        if DAEMON_STATUS_FILE.exists():
+            DAEMON_STATUS_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
     return jsonify({"ok": True})
 
 

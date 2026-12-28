@@ -15,7 +15,7 @@
           <span class="dot igpu"></span>
         </div>
         <div>
-          <h1>Dual-GPU Productivity Studio</h1>
+          <h1>Dual-GPU Productivity Studio <span class="badge badge-igpu" style="vertical-align:middle;margin-left:6px">v3.0</span></h1>
           <p class="subtitle" id="hwSubtitle">Detecting GPUs...</p>
         </div>
       </div>
@@ -141,7 +141,7 @@
         </div>
 
         <div class="info-callout">
-          <strong>Honest Expectations:</strong> Because this prototype uses public Win32 capture + vectorized NumPy blending (not a proprietary trained optical-flow neural network), it is great for experimenting and sharpening windowed content, <strong>but</strong> it won't match commercial Lossless Scaling's visual quality or latency on fast-paced 3D games. Always keep the game in <strong>Windowed / Borderless</strong> mode, and press <strong>ESC</strong> anytime to close the preview or overlay immediately.
+          <strong>Honest Expectations:</strong> Because this uses public Win32 capture + an <strong>OpenGL GLSL shader</strong> (not a proprietary trained optical-flow neural network), it is great for experimenting and sharpening windowed content, <strong>but</strong> it won't match commercial Lossless Scaling's visual quality or latency on fast-paced 3D games. Always keep the game in <strong>Windowed / Borderless</strong> mode, and press <strong>ESC</strong> anytime to close the preview or overlay immediately.
         </div>
       </section>
       <!-- TAB 0: GAME & AUTO-BOOST -->
@@ -168,15 +168,15 @@
             </button>
             <button class="profile-card" data-profile="gaming">
               <strong>Gaming Mode</strong>
-              <span>Max FPS: pin games to RTX 4060, offload all else</span>
+              <span>Max FPS: pin games to dGPU, offload all else</span>
             </button>
             <button class="profile-card" data-profile="work">
               <strong>Work / Render</strong>
-              <span>3D/CAD/AI on RTX 4060, tabs &amp; chat on Intel UHD</span>
+              <span>3D/CAD/AI on dGPU, tabs &amp; chat on iGPU</span>
             </button>
             <button class="profile-card" data-profile="battery">
               <strong>Efficiency</strong>
-              <span>Keep light apps on Intel UHD to save power</span>
+              <span>Keep light apps on iGPU to save power</span>
             </button>
           </div>
 
@@ -190,8 +190,12 @@
               <div class="role-text" id="boostIgpuRole">Offloading background apps</div>
             </div>
             <div class="role-box">
-              <span class="badge badge-auto">Apps Offloaded to iGPU</span>
-              <div class="role-text"><strong id="boostOffloaded">0</strong> apps configured</div>
+              <span class="badge badge-auto">Auto-Game Daemon</span>
+              <div class="role-text" id="daemonStatusText">Checking...</div>
+              <div class="btn-group" style="margin-top:8px">
+                <button class="btn btn-igpu btn-sm" id="btnDaemonStart">Start</button>
+                <button class="btn btn-ghost btn-sm" id="btnDaemonStop">Stop</button>
+              </div>
             </div>
           </div>
 
@@ -254,8 +258,8 @@
                 <span class="value" id="dgpuPower">-- W</span>
               </div>
               <div class="metric">
-                <span class="label">Mem Ctrl</span>
-                <span class="value" id="dgpuMemUtil">0%</span>
+                <span class="label">System RAM</span>
+                <span class="value" id="sysRam">-- / -- GB</span>
               </div>
             </div>
             <div class="engine-chips" id="dgpuEngines"></div>
