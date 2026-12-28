@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dual-GPU Productivity Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">
+          <span class="dot dgpu"></span>
+          <span class="dot igpu"></span>
+        </div>
+        <div>
+          <h1>Dual-GPU Productivity Studio</h1>
+          <p class="subtitle" id="hwSubtitle">Detecting GPUs...</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button class="btn btn-ghost btn-sm" id="btnCreateShortcut" title="Add Dual-GPU Studio icon to your Desktop">Add Desktop Icon</button>
+        <div class="pill live-pill">
+          <span class="pulse"></span>
+          <span id="liveTimestamp">Live</span>
+        </div>
+        <div class="balance-badge" title="How evenly active load is shared across dGPU and iGPU">
+          <span>Balance</span>
+          <strong id="balanceScore">--%</strong>
+        </div>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="boost">Game &amp; Auto-Boost</button>
+      <button class="tab" data-tab="framegen">Frame Gen (Open Beta)</button>
+      <button class="tab" data-tab="monitor">Live Monitor</button>
+      <button class="tab" data-tab="router">Smart App Router</button>
+      <button class="tab" data-tab="encoder">Dual-GPU Encoder</button>
+    </nav>
+
+    <main>
+      <!-- TAB FG: ORIGINAL FRAME GEN & UPSCALER PROTOTYPE -->
+      <section class="panel" id="tab-framegen">
+        <div class="card hero-card">
+          <div class="card-header wrap">
+            <div>
+              <span class="badge badge-igpu">OpenGL 4.6 GLSL • GPU Shader v2</span>
+              <h2>Open Frame Gen &amp; Spatial Upscaler v2</h2>
+              <p class="muted">Single-pass <strong>GPU GLSL fragment shader</strong> running <strong>2× adaptive frame interpolation</strong> + <strong>CAS-style edge-adaptive sharpening</strong> with native <code>StretchBlt</code> capture and direct <code>GL_BGRA</code> texture upload.</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-igpu" id="btnFgStart">Launch Frame Gen</button>
+              <button class="btn btn-ghost" id="btnFgStop">Stop (or Press ESC)</button>
+            </div>
+          </div>
+
+          <div class="encoder-controls">
+            <div class="field">
+              <label>Algorithm Mode</label>
+              <select id="fgMode">
+                <option value="adaptive">2× Adaptive Motion Blend (Less Ghosting)</option>
+                <option value="blend">2× Linear Blend Interpolation</option>
+                <option value="sharpen">1× Spatial Upscale + Sharpen Only</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Display Mode</label>
+              <select id="fgDisplay">
+                <option value="preview">Safe Preview Window (Recommended)</option>
+                <option value="overlay">Borderless Click-Through Overlay</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Capture Region</label>
+              <select id="fgRegion">
+                <option value="full">Full Screen</option>
+                <option value="center">Center 65% (Faster)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Base Capture FPS</label>
+              <input type="number" id="fgFps" value="60" min="15" max="120" />
+            </div>
+            <div class="field">
+              <label>Internal Scale</label>
+              <select id="fgScale">
+                <option value="0.5">50% (Fastest)</option>
+                <option value="0.67" selected>67% (Balanced)</option>
+                <option value="1.0">100% (Native)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Dedicated Shader GPU</label>
+              <select id="fgGpuTarget">
+                <option value="igpu" selected>Integrated GPU (iGPU — Free dGPU)</option>
+                <option value="dgpu">Discrete GPU (dGPU — Max Speed)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="metrics-row" style="grid-template-columns: repeat(2, 1fr); margin-bottom: 14px;">
+            <div class="field">
+              <label>CAS-Style Sharpening: <strong id="fgSharpenVal">45%</strong></label>
+              <input type="range" id="fgSharpen" min="0" max="120" value="45" style="width:100%" />
+            </div>
+            <div class="field">
+              <label>Motion Ghosting Guard: <strong id="fgGuardVal">55%</strong></label>
+              <input type="range" id="fgGuard" min="10" max="100" value="55" style="width:100%" />
+            </div>
+          </div>
+
+          <div class="stats-strip">
+            <div class="mini-stat">
+              <span class="label">Status</span>
+              <strong id="fgStatusText">Stopped</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">Input FPS</span>
+              <strong id="fgInFps">0.0</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">Output FPS</span>
+              <strong class="igpu-text" id="fgOutFps">0.0</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">Frame Proc Time</span>
+              <strong id="fgProcMs">0.0 ms</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">Capture Res</span>
+              <strong id="fgRes">--</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">Active Shader GPU</span>
+              <strong id="fgGpuRenderer" style="font-size:0.86rem">--</strong>
+            </div>
+          </div>
+          <p class="muted" id="fgMsg" style="margin-top:8px;"></p>
+        </div>
+
+        <div class="info-callout">
+          <strong>Honest Expectations:</strong> Because this prototype uses public Win32 capture + vectorized NumPy blending (not a proprietary trained optical-flow neural network), it is great for experimenting and sharpening windowed content, <strong>but</strong> it won't match commercial Lossless Scaling's visual quality or latency on fast-paced 3D games. Always keep the game in <strong>Windowed / Borderless</strong> mode, and press <strong>ESC</strong> anytime to close the preview or overlay immediately.
+        </div>
+      </section>
+      <!-- TAB 0: GAME & AUTO-BOOST -->
+      <section class="panel active" id="tab-boost">
+        <div class="card hero-card">
+          <div class="card-header wrap">
+            <div>
+              <h2>Dual-GPU Auto-Boost Orchestrator</h2>
+              <p class="muted">Keep <strong>both GPUs working together automatically</strong>: games &amp; heavy 3D/CAD/AI get 100% of your <strong>dGPU</strong> while browsers, chat, overlays, video playback &amp; recording run on your <strong>iGPU</strong>.</p>
+            </div>
+            <div class="btn-group">
+              <label class="toggle-wrap" title="Continuously detects new games and light apps every 10 seconds">
+                <input type="checkbox" id="chkGuardian" />
+                <span>Auto-Guardian</span>
+              </label>
+              <button class="btn btn-primary" id="btnBoostNow">Scan &amp; Boost Now</button>
+            </div>
+          </div>
+
+          <div class="profile-grid">
+            <button class="profile-card active" data-profile="auto">
+              <strong>Auto-Boost</strong>
+              <span>Smart split for everything (Recommended)</span>
+            </button>
+            <button class="profile-card" data-profile="gaming">
+              <strong>Gaming Mode</strong>
+              <span>Max FPS: pin games to RTX 4060, offload all else</span>
+            </button>
+            <button class="profile-card" data-profile="work">
+              <strong>Work / Render</strong>
+              <span>3D/CAD/AI on RTX 4060, tabs &amp; chat on Intel UHD</span>
+            </button>
+            <button class="profile-card" data-profile="battery">
+              <strong>Efficiency</strong>
+              <span>Keep light apps on Intel UHD to save power</span>
+            </button>
+          </div>
+
+          <div class="role-grid">
+            <div class="role-box dgpu-border">
+              <span class="badge badge-dgpu">Discrete GPU (dGPU) Role</span>
+              <div class="role-text" id="boostDgpuRole">Ready for Games &amp; 3D</div>
+            </div>
+            <div class="role-box igpu-border">
+              <span class="badge badge-igpu">Integrated GPU (iGPU) Role</span>
+              <div class="role-text" id="boostIgpuRole">Offloading background apps</div>
+            </div>
+            <div class="role-box">
+              <span class="badge badge-auto">Apps Offloaded to iGPU</span>
+              <div class="role-text"><strong id="boostOffloaded">0</strong> apps configured</div>
+            </div>
+          </div>
+
+          <p class="muted" id="boostStatusMsg" style="margin-top:10px;"></p>
+        </div>
+
+        <div class="info-callout">
+          <strong>Important — How Dual-GPU Gaming Actually Works on Windows:</strong>
+          No software can split a single standard game's 3D rendering between an NVIDIA RTX 4060 and an Intel UHD (games render on one GPU; copying frames across chips would actually <em>lower</em> FPS). The real FPS boost comes from putting <strong>100% of the game on the RTX 4060</strong> and keeping <strong>both GPUs working together</strong> by offloading Discord, Chrome, Spotify, wallpapers, video decode, and OBS recording/streaming (<strong>Intel QuickSync QSV</strong>) onto the Intel UHD.
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Auto-Boost Activity Log</h3>
+            <span class="muted" id="boostLastScan">Last scan: --</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>App</th>
+                  <th>Assigned To</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="boostLogBody">
+                <tr><td colspan="4" class="muted center">Click <strong>Scan &amp; Boost Now</strong> or enable <strong>Auto-Guardian</strong> to automatically assign games and background apps.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 1: LIVE MONITOR -->
+      <section class="panel" id="tab-monitor">
+        <div class="gpu-grid">
+          <article class="card gpu-card dgpu-accent">
+            <div class="card-header">
+              <div>
+                <span class="badge badge-dgpu">dGPU • High Performance</span>
+                <h2 id="dgpuName">NVIDIA GeForce RTX 4060</h2>
+              </div>
+              <div class="big-stat dgpu-text" id="dgpuUtil">0%</div>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill dgpu-bg" id="dgpuBar" style="width: 0%"></div>
+            </div>
+            <div class="metrics-row">
+              <div class="metric">
+                <span class="label">VRAM</span>
+                <span class="value" id="dgpuVram">0 / 0 MiB</span>
+              </div>
+              <div class="metric">
+                <span class="label">Temp</span>
+                <span class="value" id="dgpuTemp">-- °C</span>
+              </div>
+              <div class="metric">
+                <span class="label">Power</span>
+                <span class="value" id="dgpuPower">-- W</span>
+              </div>
+              <div class="metric">
+                <span class="label">Mem Ctrl</span>
+                <span class="value" id="dgpuMemUtil">0%</span>
+              </div>
+            </div>
+            <div class="engine-chips" id="dgpuEngines"></div>
+          </article>
+
+          <article class="card gpu-card igpu-accent">
+            <div class="card-header">
+              <div>
+                <span class="badge badge-igpu">iGPU • Efficiency &amp; QSV</span>
+                <h2 id="igpuName">Intel(R) UHD Graphics</h2>
+              </div>
+              <div class="big-stat igpu-text" id="igpuUtil">0%</div>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill igpu-bg" id="igpuBar" style="width: 0%"></div>
+            </div>
+            <div class="metrics-row">
+              <div class="metric">
+                <span class="label">Shared Mem</span>
+                <span class="value" id="igpuSharedMem">0 MB</span>
+              </div>
+              <div class="metric">
+                <span class="label">Dedicated</span>
+                <span class="value" id="igpuDedMem">0 MB</span>
+              </div>
+              <div class="metric">
+                <span class="label">Video Engines</span>
+                <span class="value" id="igpuQsvCount">--</span>
+              </div>
+              <div class="metric">
+                <span class="label">Status</span>
+                <span class="value" id="igpuStatus">Active</span>
+              </div>
+            </div>
+            <div class="engine-chips" id="igpuEngines"></div>
+          </article>
+        </div>
+
+        <article class="card chart-card">
+          <div class="card-header">
+            <h3>Dual-GPU Utilization History (Last 60 Samples)</h3>
+            <div class="legend">
+              <span><i class="swatch dgpu-bg"></i>dGPU (NVENC / 3D)</span>
+              <span><i class="swatch igpu-bg"></i>iGPU (QSV / Offload)</span>
+            </div>
+          </div>
+          <svg id="historyChart" viewBox="0 0 900 200" preserveAspectRatio="none">
+            <g class="grid-lines">
+              <line x1="0" y1="50" x2="900" y2="50" />
+              <line x1="0" y1="100" x2="900" y2="100" />
+              <line x1="0" y1="150" x2="900" y2="150" />
+            </g>
+            <path id="dgpuArea" class="area-dgpu" d="" />
+            <path id="igpuArea" class="area-igpu" d="" />
+            <path id="dgpuLine" class="line-dgpu" d="" />
+            <path id="igpuLine" class="line-igpu" d="" />
+          </svg>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h3>Active GPU Processes</h3>
+            <span class="muted">Real-time Windows GPU Engine attribution</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Process</th>
+                  <th>PID</th>
+                  <th>GPU</th>
+                  <th>Engines</th>
+                  <th style="text-align:right">Utilization</th>
+                </tr>
+              </thead>
+              <tbody id="procTableBody">
+                <tr><td colspan="5" class="muted center">Waiting for active GPU processes...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- TAB 2: SMART APP ROUTER -->
+      <section class="panel" id="tab-router">
+        <article class="card">
+          <div class="card-header wrap">
+            <div>
+              <h2>Windows Per-App GPU Router</h2>
+              <p class="muted">Route browsers, chat apps, and lightweight tools to your <strong>Intel UHD iGPU</strong> so the <strong>RTX 4060 dGPU</strong> stays free for CAD, 3D, AI, and rendering. Uses native Windows <code>UserGpuPreferences</code> (no admin required).</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-igpu" id="btnEfficiencyPreset">Apply Free-dGPU Preset</button>
+              <button class="btn btn-ghost" id="btnRestorePrefs">Restore Backup</button>
+              <button class="btn btn-ghost" id="btnRefreshApps">Refresh</button>
+            </div>
+          </div>
+
+          <div class="manual-add">
+            <input type="text" id="manualExePath" placeholder="C:\Path\To\YourApp.exe" />
+            <select id="manualExePref">
+              <option value="1">Intel UHD (iGPU / Power Saving)</option>
+              <option value="2">RTX 4060 (dGPU / High Performance)</option>
+              <option value="0">Windows Default (Auto)</option>
+            </select>
+            <button class="btn btn-primary" id="btnAddManualExe">Set Rule</button>
+          </div>
+
+          <div class="filter-row">
+            <input type="text" id="appFilter" placeholder="Filter apps by name or path..." />
+            <span class="muted" id="routerStatusMsg"></span>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Application</th>
+                  <th>Executable Path</th>
+                  <th>Hint</th>
+                  <th style="text-align:right">GPU Assignment</th>
+                </tr>
+              </thead>
+              <tbody id="routerTableBody">
+                <tr><td colspan="4" class="muted center">Loading apps...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- TAB 3: DUAL-GPU ENCODER -->
+      <section class="panel" id="tab-encoder">
+        <article class="card">
+          <div class="card-header wrap">
+            <div>
+              <h2>Parallel Dual-GPU Batch Media Encoder</h2>
+              <p class="muted">Dispatches FFmpeg transcoding jobs across <strong>NVIDIA NVENC</strong> and <strong>Intel QuickSync (QSV)</strong> simultaneously using dynamic work-stealing so both GPUs finish batches faster.</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-primary" id="btnRunBenchmark">Run Dual-GPU Benchmark</button>
+              <button class="btn btn-ghost" id="btnClearJobs">Clear Completed</button>
+            </div>
+          </div>
+
+          <div class="encoder-controls">
+            <div class="field">
+              <label>Folder to scan</label>
+              <div class="inline-input">
+                <input type="text" id="encFolder" placeholder="C:\Users\...\Videos" />
+                <button class="btn btn-ghost" id="btnScanFolder">Add Folder</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>Mode</label>
+              <select id="encMode">
+                <option value="dual">Dual-GPU Parallel (NVENC + QSV)</option>
+                <option value="nvenc">dGPU Only (RTX 4060 NVENC)</option>
+                <option value="qsv">iGPU Only (Intel UHD QSV)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Codec</label>
+              <select id="encCodec">
+                <option value="h264">H.264 (MP4)</option>
+                <option value="hevc">HEVC / H.265</option>
+                <option value="av1">AV1</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Quality (CQ/GQ)</label>
+              <input type="number" id="encQuality" value="23" min="14" max="38" />
+            </div>
+            <div class="field field-btn">
+              <label>&nbsp;</label>
+              <button class="btn btn-igpu" id="btnStartEncode">Start Batch</button>
+            </div>
+          </div>
+
+          <div class="stats-strip">
+            <div class="mini-stat">
+              <span class="label">Wall Time</span>
+              <strong id="encWallTime">0.0 s</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">Sum Job Time</span>
+              <strong id="encSumTime">0.0 s</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">Parallel Speedup</span>
+              <strong class="accent-text" id="encSpeedup">1.00×</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">NVENC Jobs Done</span>
+              <strong class="dgpu-text" id="encNvencDone">0</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="label">QSV Jobs Done</span>
+              <strong class="igpu-text" id="encQsvDone">0</strong>
+            </div>
+          </div>
+
+          <p class="muted" id="encoderStatusMsg" style="margin-bottom: 10px;"></p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Assigned GPU</th>
+                  <th>Progress</th>
+                  <th>Speed / FPS</th>
+                  <th>Size</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody id="encoderTableBody">
+                <tr><td colspan="6" class="muted center">Queue is empty. Add a video folder or click <strong>Run Dual-GPU Benchmark</strong> to test both GPUs live.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
